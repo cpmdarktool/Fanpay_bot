@@ -38,6 +38,11 @@ def init_db():
     c.execute("CREATE TABLE IF NOT EXISTS deals (deal_code TEXT PRIMARY KEY, buyer_id INTEGER, seller_id INTEGER, nft_link TEXT, description TEXT, price REAL, status TEXT, created_at TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS mandatory_channels (channel_id TEXT PRIMARY KEY, channel_link TEXT, title TEXT)")
+    
+    # ЧЕКИ
+    c.execute("CREATE TABLE IF NOT EXISTS checks (check_id TEXT PRIMARY KEY, amount REAL, currency TEXT, activations INTEGER, created_by INTEGER, created_at TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS check_activations (check_id TEXT, user_id INTEGER)")
+    
     try: c.execute("ALTER TABLE users ADD COLUMN referrer_id INTEGER DEFAULT NULL")
     except: pass
     try: c.execute("ALTER TABLE users ADD COLUMN first_deal_bonus INTEGER DEFAULT 0")
@@ -96,8 +101,10 @@ dp = Dispatcher()
 
 class Form(StatesGroup):
     main = State(); check_subs = State(); cr_link = State(); cr_desc = State(); cr_price = State(); ent_code = State()
-    topup_amt = State(); wd_cur = State(); wd_wal = State(); wd_bank = State(); wd_phone = State(); wd_stars = State(); wd_amt = State()
+    topup_amt = State(); topup_rub_pay = State(); wd_cur = State(); wd_wal = State(); wd_bank = State(); wd_phone = State(); wd_amt = State()
     adm_amt = State(); adm_ch = State(); adm_bc = State(); adm_banner = State(); adm_db = State()
+    adm_check_cur = State(); adm_check_amt = State(); adm_check_act = State(); check_enter = State()
+    adm_user_cur = State(); adm_user_amt = State()
 
 async def safe_edit(msg, text, markup=None, parse=None):
     banner = get_set("banner_video_id")
@@ -123,6 +130,7 @@ def get_main_kb(u_id):
     b.row(InlineKeyboardButton(text="🔒 Создать сделку", callback_data="create_deal"))
     b.row(InlineKeyboardButton(text=f"💰 Мой баланс: {u['balance']:.2f} ₽", callback_data="my_balance"))
     b.row(InlineKeyboardButton(text="💼 Мои сделки", callback_data="my_deals"), InlineKeyboardButton(text="💎 Рефералы", callback_data="referrals"))
+    b.row(InlineKeyboardButton(text="🎟 Активировать чек", callback_data="activate_check"))
     b.row(InlineKeyboardButton(text="ℹ️ Подробнее", callback_data="details"), InlineKeyboardButton(text="📩 Реквизиты", callback_data="requisites"))
     b.row(InlineKeyboardButton(text="👋 Поддержка", url=SUPPORT_LINK), InlineKeyboardButton(text="🌍 Язык", callback_data="lang"))
     if u["role"] == "admin" or u_id == ADMIN_ID: b.row(InlineKeyboardButton(text="👑 Админ-панель", callback_data="admin_panel"))
@@ -132,6 +140,7 @@ def get_main_kb(u_id):
 def get_adm_kb():
     b = InlineKeyboardBuilder()
     b.row(InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users_list:0"))
+    b.row(InlineKeyboardButton(text="🎟 Создать чек", callback_data="admin_create_check"))
     b.row(InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast"))
     b.row(InlineKeyboardButton(text="📺 Подписки", callback_data="admin_subs"))
     b.row(InlineKeyboardButton(text="🖼 Видео-баннер", callback_data="admin_set_banner"))
@@ -170,7 +179,6 @@ async def cmd_start(message: types.Message, command: CommandObject, state: FSMCo
     try:
         await state.clear()
         args = command.args
-        
         ref_id = None
         if args and args.startswith("ref_"):
             try: ref_id = int(args.split("_")[1])
@@ -188,7 +196,6 @@ async def cmd_start(message: types.Message, command: CommandObject, state: FSMCo
             return await state.set_state(Form.check_subs)
         
         await state.set_state(Form.main)
-        
         text = (
             "Добро пожаловать 👋\n\n"
             "💼 FunPay — Мы специализированный сервис по обеспечению безопасности.\n\n"
@@ -200,7 +207,6 @@ async def cmd_start(message: types.Message, command: CommandObject, state: FSMCo
             "Поддержка: @funpayrepleyer\n\n"
             "🔐 Выберите раздел:"
         )
-        
         b_id = get_set("banner_video_id"); kb = get_main_kb(message.from_user.id)
         if b_id:
             try: await message.answer_video(video=b_id, caption=text, reply_markup=kb)
@@ -219,108 +225,35 @@ async def cmd_back(cb: types.CallbackQuery, state: FSMContext):
     await safe_edit(cb.message, "Добро пожаловать 👋\n\n💼 FunPay — Мы специализированный сервис.\n\n🔐 Выберите раздел:", get_main_kb(cb.from_user.id))
     await cb.answer()
 
-# ================= ПОДРОБНЕЕ (СТАТИСТИКА) =================
-@dp.callback_query(F.data == "details")
-async def details(cb: types.CallbackQuery):
-    deals = db_exec("SELECT COUNT(*) FROM deals WHERE status='completed'", f_one=True)[0]
-    vol = db_exec("SELECT SUM(price) FROM deals WHERE status='completed'", f_one=True)[0] or 0
+# ================= ЧЕКИ (ЮЗЕР) =================
+@dp.callback_query(F.data == "activate_check")
+async def activate_check(cb: types.CallbackQuery, state: FSMContext):
+    await state.set_state(Form.check_enter)
+    await safe_edit(cb.message, "🎟 Введите код чека:")
+    await cb.answer()
+
+@dp.message(Form.check_enter)
+async def check_enter_proc(m: types.Message, state: FSMContext):
+    code = m.text.strip().upper()
+    chk = db_exec("SELECT check_id, amount, currency, activations FROM checks WHERE check_id = ?", (code,), f_one=True)
     
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    last_date = get_set("last_stat_date")
-    
-    if last_date != today_str:
-        set_set("stat_deals", int(get_set("stat_deals") or 1028) + random.randint(1, 3))
-        set_set("stat_success", int(get_set("stat_success") or 871) + random.randint(1, 3))
-        set_set("stat_vol", float(get_set("stat_vol") or 1136) + random.randint(1, 3) * 10)
-        set_set("stat_rating", round(4.6 + random.uniform(0, 0.1), 1))
-        set_set("stat_online", 14912 + random.randint(1, 3) * 5)
-        set_set("last_stat_date", today_str)
+    if not chk or chk[3] <= 0:
+        await m.answer("❌ Чек не найден или закончились активации.")
+        return await state.set_state(Form.main)
         
-    all_deals = int(get_set("stat_deals") or 1028) + deals
-    succ = int(get_set("stat_success") or 871)
-    v = float(get_set("stat_vol") or 1136) + vol
-    rate = get_set("stat_rating") or "4.6"
-    online = int(get_set("stat_online") or 14912)
-    
-    text = (
-        f"📊 Статистика FunPay\n\n"
-        f"🤝 Всего сделок: {all_deals}\n"
-        f"✅ Успешных сделок: {succ}\n"
-        f"💰 Общий объем: ${v:.0f}\n"
-        f"⭐ Средний рейтинг: {rate}/5.0\n"
-        f"✅ Онлайн сейчас: {online}\n\n"
-        f"📈 Наши преимущества:\n\n"
-        f"• 🔐 Гарант-сервис на все сделки\n"
-        f"• ⚡ Мгновенная доставка товаров\n"
-        f"• 🔐 Защита от мошенников\n"
-        f"• 💎 Проверенные продавцы\n"
-        f"• 📞 24/7 Поддержка\n"
-        f"• ⭐ 99.8% положительных отзывов\n\n"
-        f"📞 Поддержка: @funpayrepleyer"
-    )
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
-
-# ================= МОИ СДЕЛКИ =================
-@dp.callback_query(F.data == "my_deals")
-async def my_deals(cb: types.CallbackQuery):
-    deals = get_user_deals(cb.from_user.id)
-    if not deals:
-        b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-        return await safe_edit(cb.message, "У вас пока нет сделок.", b.as_markup())
+    activated = db_exec("SELECT 1 FROM check_activations WHERE check_id = ? AND user_id = ?", (code, m.from_user.id), f_one=True)
+    if activated:
+        await m.answer("❌ Вы уже активировали этот чек!")
+        return await state.set_state(Form.main)
         
-    b = InlineKeyboardBuilder()
-    for d in deals:
-        if d[6] == "completed": st = "✅ Успешная"
-        elif d[6] in ["cancelled", "rejected"]: st = "❌ Неуспешная"
-        else: st = "⏳ В процессе"
-        
-        date = d[7][:10]
-        b.row(InlineKeyboardButton(text=f"{st} | {d[5]:.0f}₽ | {date}", callback_data=f"my_deal_info:{d[0]}"))
-    b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    await safe_edit(cb.message, "💼 Ваши сделки:\nВыберите для подробностей:", b.as_markup()); await cb.answer()
-
-@dp.callback_query(F.data.startswith("my_deal_info:"))
-async def my_deal_info(cb: types.CallbackQuery):
-    code = cb.data.split(":")[1]; d = get_deal(code)
-    if not d: return await cb.answer("Не найдена", show_alert=True)
+    db_exec("INSERT INTO check_activations (check_id, user_id) VALUES (?, ?)", (code, m.from_user.id))
+    db_exec("UPDATE checks SET activations = activations - 1 WHERE check_id = ?", (code,))
     
-    st = "✅ Успешная" if d["status"] == "completed" else "⏳ В процессе" if d["status"] == "paid" else "❌ Отменена"
-    text = (
-        f"📦 Сделка #{code}\n\n"
-        f"🔗 Ссылка: {d['nft_link']}\n"
-        f"📝 Описание: {d['description']}\n"
-        f"💰 Цена: {d['price']:.2f} ₽\n"
-        f"📊 Статус: {st}\n"
-        f"📅 Дата: {d['created_at'][:16]}"
-    )
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Назад", callback_data="my_deals"))
-    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
+    update_bal(m.from_user.id, chk[1])
+    await m.answer(f"✅ Чек активирован! Вам зачислено {chk[1]:.2f} {chk[2]}.", reply_markup=get_main_kb(m.from_user.id))
+    await state.set_state(Form.main)
 
-# ================= РЕФЕРАЛЫ =================
-@dp.callback_query(F.data == "referrals")
-async def show_refs(cb: types.CallbackQuery):
-    u_id = cb.from_user.id
-    refs = db_exec("SELECT user_id, balance FROM users WHERE referrer_id = ?", (u_id,), f_all=True) or []
-    
-    total = len(refs)
-    active = sum(1 for r in refs if r[1] > 0)
-    
-    ref_link = f"https://t.me/{BOT_USERNAME}?start=ref_{u_id}"
-    text = (
-        f"🔗 Ваша реферальная ссылка:\n<code>{ref_link}</code>\n\n"
-        f"📊 Статистика рефералов:\n"
-        f"• Всего приглашено: {total}\n"
-        f"• Активных рефералов: {active}\n"
-        f"• Общий объем сделок: 0.00 ₽\n\n"
-        f"💰 Ваши бонусы:\n"
-        f"• За каждого активного реферала: +5% к балансу\n"
-        f"• При первой сделке реферала: +100 ₽"
-    )
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    await safe_edit(cb.message, text, b.as_markup(), parse="HTML"); await cb.answer()
-
-# ================= БАЛАНС =================
+# ================= БАЛАНС И ПОПОЛНЕНИЕ =================
 @dp.callback_query(F.data == "my_balance")
 async def show_bal(cb: types.CallbackQuery):
     bal = get_user(cb.from_user.id)["balance"]
@@ -329,53 +262,70 @@ async def show_bal(cb: types.CallbackQuery):
 
 @dp.callback_query(F.data == "topup_menu")
 async def show_topup(cb: types.CallbackQuery):
-    text = "💳 Пополнение баланса\n\nВыберите метод:"
     b = InlineKeyboardBuilder()
     b.row(InlineKeyboardButton(text="💎 CryptoBot (USDT/GRAM)", callback_data="top_crypto"))
-    b.row(InlineKeyboardButton(text="⭐️ Звёзды (+15%)", callback_data="top_stars"))
+    b.row(InlineKeyboardButton(text="⭐️ Звёзды", callback_data="top_stars"))
+    b.row(InlineKeyboardButton(text="₽ Рубли (Перевод/СБП)", callback_data="top_rub"))
     b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="my_balance"))
-    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
+    await safe_edit(cb.message, "💳 Пополнение баланса\n\nВыберите метод:", b.as_markup()); await cb.answer()
 
 @dp.callback_query(F.data == "top_crypto")
 async def top_crypto_choose(cb: types.CallbackQuery):
-    text = "💎 CryptoBot\n\nВыберите валюту для пополнения:"
     b = InlineKeyboardBuilder()
     b.row(InlineKeyboardButton(text="GRAM 💎", callback_data="top_crypto:gram"))
     b.row(InlineKeyboardButton(text="USDT 💲", callback_data="top_crypto:usdt"))
     b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="topup_menu"))
-    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
+    await safe_edit(cb.message, "💎 CryptoBot\n\nВыберите валюту:", b.as_markup()); await cb.answer()
 
 @dp.callback_query(F.data.startswith("top_crypto:"))
 async def top_crypto_amount(cb: types.CallbackQuery, state: FSMContext):
     cur = cb.data.split(":")[1]
     await state.update_data(topup_cur=cur)
     await state.set_state(Form.topup_amt)
-    await safe_edit(cb.message, f"💎 CryptoBot ({cur.upper()})\n\nВведите количество {cur.upper()}, которое хотите купить:")
+    await safe_edit(cb.message, f"💎 CryptoBot ({cur.upper()})\n\nВведите количество {cur.upper()}:")
     await cb.answer()
 
 @dp.callback_query(F.data == "top_stars")
 async def top_stars(cb: types.CallbackQuery, state: FSMContext):
     await state.set_state(Form.topup_amt)
     await state.update_data(topup_cur="stars")
-    await safe_edit(cb.message, "⭐️ Звёзды\n\nВведите сумму в рублях (к зачислению).\nКомиссия 15%.")
+    await safe_edit(cb.message, "⭐️ Звёзды\n\nВведите сумму в рублях:")
+    await cb.answer()
+
+@dp.callback_query(F.data == "top_rub")
+async def top_rub(cb: types.CallbackQuery, state: FSMContext):
+    await state.set_state(Form.topup_amt)
+    await state.update_data(topup_cur="rub")
+    await safe_edit(cb.message, "₽ Рубли\n\nВведите сумму в рублях:")
     await cb.answer()
 
 @dp.message(Form.topup_amt)
 async def process_topup(m: types.Message, state: FSMContext):
     data = await state.get_data(); cur = data.get("topup_cur")
+    try: amt = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите число:")
+    if amt <= 0: return await m.answer("❌ > 0")
     
     if cur == "stars":
-        try: amt = float(m.text.replace(',', '.'))
-        except: return await m.answer("❌ Введите число:")
-        if amt < 10: return await m.answer("❌ Минимум 10 ₽")
         stars = int(amt * 1.15)
         await bot.send_invoice(chat_id=m.from_user.id, title="Пополнение", description=f"На {amt:.2f} ₽", payload=f"topup_stars_{amt}", provider_token="", currency="XTR", prices=[LabeledPrice(label="XTR", amount=stars)])
+        await state.set_state(Form.main)
+    elif cur == "rub":
+        await state.update_data(rub_amt=amt)
+        b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="Перевод", callback_data="rub_pay:transfer"), InlineKeyboardButton(text="СБП", callback_data="rub_pay:sbp"))
+        await m.answer(f"₽ Сумма: {amt:.2f} ₽\n\nВыберите способ оплаты:", reply_markup=b.as_markup())
+        await state.set_state(Form.topup_rub_pay)
     else:
-        try: amount = float(m.text.replace(',', '.'))
-        except: return await m.answer(f"❌ Введите число ({cur.upper()}):")
-        if amount <= 0: return await m.answer("❌ > 0")
-        b = InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"🌐 Оплатить {amount} {cur.upper()} (CryptoBot)", url=f"https://t.me/CryptoBot?start=IV{amount}{cur}"))
-        await m.answer(f"💎 Счет на {amount} {cur.upper()}\n\nОплатите в @CryptoBot.", reply_markup=b.as_markup())
+        b = InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"🌐 Оплатить {amt} {cur.upper()}", url=f"https://t.me/CryptoBot?start=IV{amt}{cur}"))
+        await m.answer(f"💎 Счет на {amt} {cur.upper()}\n\nОплатите в @CryptoBot.", reply_markup=b.as_markup())
+        await state.set_state(Form.main)
+
+@dp.callback_query(F.data.startswith("rub_pay:"))
+async def rub_pay(cb: types.CallbackQuery, state: FSMContext):
+    method = "Перевод" if cb.data.split(":")[1] == "transfer" else "СБП"
+    data = await state.get_data(); amt = data.get("rub_amt")
+    await bot.send_message(ADMIN_ID, f"💳 Заявка на пополнение!\n\n👤 @{cb.from_user.username} ({cb.from_user.id})\n💰 Сумма: {amt:.2f} ₽\n💳 Метод: {method}\n\nВыдайте реквизиты и подтвердите.")
+    await safe_edit(cb.message, "⏳ Ждите подтверждение админа. Он даст реквизиты и подтвердит оплату.")
     await state.set_state(Form.main)
 
 @dp.pre_checkout_query()
@@ -401,16 +351,14 @@ async def wd_cur(cb: types.CallbackQuery, state: FSMContext):
     cur = cb.data.split(":")[1]; await state.update_data(wd_cur=cur)
     b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu"))
     if cur in ["usdt", "gram"]: await state.set_state(Form.wd_wal); text = f"💎 Вывод {cur.upper()}\n\nАдрес кошелька:"
-    elif cur == "stars": await state.set_state(Form.wd_stars); text = f"⭐️ Вывод STARS\n\nКод:"
-    elif cur == "rub": await state.set_state(Form.wd_bank); text = f"₽ Вывод RUB\n\nБанк:"
+    elif cur == "stars": await state.set_state(Form.wd_amt); text = f"⭐️ Вывод STARS\n\nВведите сумму:"
+    elif cur == "rub": await state.set_state(Form.wd_bank); text = f"₽ Вывод RUB\n\nВведите название банка:"
     await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
 
 @dp.message(Form.wd_wal)
 async def wd_wal(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
-@dp.message(Form.wd_stars)
-async def wd_stars(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
 @dp.message(Form.wd_bank)
-async def wd_bank(m: types.Message, state: FSMContext): await state.update_data(wd_bank=m.text.strip()); await state.set_state(Form.wd_phone); await m.answer("📱 Номер/карта:")
+async def wd_bank(m: types.Message, state: FSMContext): await state.update_data(wd_bank=m.text.strip()); await state.set_state(Form.wd_phone); await m.answer("📱 Номер карты или телефона:")
 @dp.message(Form.wd_phone)
 async def wd_phone(m: types.Message, state: FSMContext): await state.update_data(wd_phone=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
 
@@ -421,14 +369,21 @@ async def wd_amt(m: types.Message, state: FSMContext):
     d = await state.get_data(); bal = get_user(m.from_user.id)["balance"]
     if amt > bal: return await m.answer(f"❌ Мало! Баланс: {bal:.2f} ₽")
     update_bal(m.from_user.id, -amt)
+    
     cur = d.get("wd_cur").upper(); wal = d.get("wd_wal", "-"); bank = d.get("wd_bank", "-"); ph = d.get("wd_phone", "-")
-    txt = f"🏧 Заявка!\n\n👤 @{m.from_user.username} ({m.from_user.id})\n💰 {amt:.2f} ₽\n💎 {cur}\n\n"
-    if cur in ["USDT", "GRAM"]: txt += f"🏦 <code>{wal}</code>"
-    elif cur == "STARS": txt += f"🎁 <code>{wal}</code>"
-    elif cur == "RUB": txt += f"🏦 {bank}\n📱 <code>{ph}</code>"
+    
+    if cur == "STARS":
+        await m.answer("⏳ Ждите подтверждения админа. Звезды зачислятся на ваш аккаунт в течение 24 часов.", reply_markup=get_main_kb(m.from_user.id))
+    else:
+        await m.answer("⏳ Заявка создана. Ждите подтверждения админа.", reply_markup=get_main_kb(m.from_user.id))
+
+    txt = f"🏧 Заявка на вывод!\n\n👤 @{m.from_user.username} ({m.from_user.id})\n💰 {amt:.2f} ₽\n💎 {cur}\n\n"
+    if cur in ["USDT", "GRAM"]: txt += f"🏦 {wal}"
+    elif cur == "RUB": txt += f"🏦 {bank}\n📱 {ph}"
+    
     b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Выплачено", callback_data=f"wd_ok:{m.from_user.id}:{amt}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"wd_no:{m.from_user.id}:{amt}"))
-    await bot.send_message(ADMIN_ID, txt, reply_markup=b.as_markup(), parse_mode="HTML")
-    await m.answer("⏳ Заявка создана!", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
+    await bot.send_message(ADMIN_ID, txt, reply_markup=b.as_markup())
+    await state.set_state(Form.main)
 
 @dp.callback_query(F.data.startswith("wd_ok:"))
 async def wd_ok(cb: types.CallbackQuery):
@@ -465,7 +420,7 @@ async def cr_price(m: types.Message, state: FSMContext):
     if get_user(m.from_user.id)["balance"] < prc: await m.answer("❌ Мало средств!", reply_markup=get_main_kb(m.from_user.id)); await state.clear(); return
     d = await state.get_data(); code = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(10)).upper()
     save_deal(code, {"buyer_id": m.from_user.id, "seller_id": None, "nft_link": d["nft"], "description": d["desc"], "price": prc, "status": "waiting_seller", "created_at": datetime.now().isoformat()})
-    await m.answer(f"✅ Сделка создана!\n\n🔑 Код: <code>{code}</code>\n💰 Цена: {prc:.2f} ₽\n\nПродавец вводит /enter_code", reply_markup=get_main_kb(m.from_user.id), parse_mode="HTML"); await state.set_state(Form.main)
+    await m.answer(f"✅ Сделка создана!\n\n🔑 Код: {code}\n💰 Цена: {prc:.2f} ₽\n\nПродавец вводит /enter_code", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
 
 @dp.message(Command("enter_code"))
 async def ent_code(m: types.Message, state: FSMContext): await m.answer("Код сделки:"); await state.set_state(Form.ent_code)
@@ -540,6 +495,41 @@ async def adm_no(cb: types.CallbackQuery):
 async def show_admin_panel(cb: types.CallbackQuery):
     if cb.from_user.id != ADMIN_ID and get_user(cb.from_user.id)["role"] != "admin": return await cb.answer("❌ Нет доступа", show_alert=True)
     await safe_edit(cb.message, "👑 Админ-панель\n\nУправление:", get_adm_kb()); await cb.answer()
+
+@dp.callback_query(F.data == "admin_create_check")
+async def admin_check_start(cb: types.CallbackQuery, state: FSMContext):
+    if cb.from_user.id != ADMIN_ID: return await cb.answer("Нет прав", show_alert=True)
+    b = InlineKeyboardBuilder().row(
+        InlineKeyboardButton(text="₽ RUB", callback_data="chk_cur:rub"), InlineKeyboardButton(text="💎 USDT", callback_data="chk_cur:usdt")
+    ).row(
+        InlineKeyboardButton(text="💠 GRAM", callback_data="chk_cur:gram"), InlineKeyboardButton(text="⭐️ STARS", callback_data="chk_cur:stars")
+    ).row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel"))
+    await state.set_state(Form.adm_check_cur)
+    await safe_edit(cb.message, "🎟 Создание чека\n\nВыберите валюту:", b.as_markup())
+    await cb.answer()
+
+@dp.callback_query(F.data.startswith("chk_cur:"))
+async def admin_check_cur(cb: types.CallbackQuery, state: FSMContext):
+    cur = cb.data.split(":")[1]; await state.update_data(chk_cur=cur); await state.set_state(Form.adm_check_amt)
+    await safe_edit(cb.message, f"🎟 Чек ({cur.upper()})\n\nВведите сумму (номинал чека):")
+    await cb.answer()
+
+@dp.message(Form.adm_check_amt)
+async def admin_check_amt(m: types.Message, state: FSMContext):
+    try: amt = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите число:")
+    await state.update_data(chk_amt=amt); await state.set_state(Form.adm_check_act)
+    await m.answer("🎟 Введите количество активаций чека:")
+
+@dp.message(Form.adm_check_act)
+async def admin_check_act(m: types.Message, state: FSMContext):
+    try: acts = int(m.text.strip())
+    except: return await m.answer("❌ Введите целое число:")
+    d = await state.get_data(); cur = d["chk_cur"]; amt = d["chk_amt"]
+    code = ''.join(random.choice(string.ascii_uppercase + string.digits) for _ in range(8))
+    db_exec("INSERT INTO checks (check_id, amount, currency, activations, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)", (code, amt, cur, acts, m.from_user.id, datetime.now().isoformat()))
+    await m.answer(f"✅ Чек создан!\n\nКод: {code}\nНоминал: {amt:.2f} {cur.upper()}\nАктиваций: {acts}", reply_markup=get_main_kb(m.from_user.id))
+    await state.set_state(Form.main)
 
 @dp.callback_query(F.data == "admin_set_banner")
 async def admin_set_banner(cb: types.CallbackQuery, state: FSMContext):
@@ -688,9 +678,31 @@ async def admin_block(cb: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("admin_edit_balance:"))
 async def admin_edit_bal(cb: types.CallbackQuery, state: FSMContext):
     if cb.from_user.id != ADMIN_ID: return
-    u_id = int(cb.data.split(":")[1]); await state.update_data(adm_uid=u_id); await state.set_state(Form.adm_amt)
-    await safe_edit(cb.message, f"💸 Баланс (ID: {u_id})\n\nВведите сумму:", InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data=f"admin_user_info:{u_id}")).as_markup())
+    u_id = int(cb.data.split(":")[1]); await state.update_data(adm_uid=u_id)
+    b = InlineKeyboardBuilder().row(
+        InlineKeyboardButton(text="₽ RUB", callback_data=f"adm_usr_cur:rub:{u_id}"), InlineKeyboardButton(text="💎 USDT", callback_data=f"adm_usr_cur:usdt:{u_id}")
+    ).row(
+        InlineKeyboardButton(text="💠 GRAM", callback_data=f"adm_usr_cur:gram:{u_id}"), InlineKeyboardButton(text="⭐️ STARS", callback_data=f"adm_usr_cur:stars:{u_id}")
+    ).row(InlineKeyboardButton(text="⬅️ Отмена", callback_data=f"admin_user_info:{u_id}"))
+    await state.set_state(Form.adm_user_cur)
+    await safe_edit(cb.message, f"💸 Изменение баланса (ID: {u_id})\n\nВыберите валюту:", b.as_markup())
     await cb.answer()
+
+@dp.callback_query(F.data.startswith("adm_usr_cur:"))
+async def admin_usr_cur(cb: types.CallbackQuery, state: FSMContext):
+    _, cur, u_id = cb.data.split(":")
+    await state.update_data(adm_cur=cur); await state.set_state(Form.adm_user_amt)
+    await safe_edit(cb.message, f"💸 Валюта: {cur.upper()}\n\nВведите сумму:")
+    await cb.answer()
+
+@dp.message(Form.adm_user_amt)
+async def admin_usr_amt(m: types.Message, state: FSMContext):
+    d = await state.get_data(); u_id = d.get("adm_uid"); cur = d.get("adm_cur")
+    try: amt = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите число:")
+    update_bal(u_id, amt); nb = get_user(u_id)["balance"]
+    await m.answer(f"✅ Зачислено {amt:+.2f} {cur.upper()} юзеру {u_id}.\nНовый баланс: {nb:.2f} ₽", reply_markup=get_main_kb(m.from_user.id))
+    await state.set_state(Form.main)
 
 @dp.callback_query(F.data == "moder_topup")
 async def moder_topup(cb: types.CallbackQuery, state: FSMContext):
