@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Dict
 import random
 import string
 import asyncio
@@ -95,6 +94,8 @@ def get_user(user_id):
 
 def create_user(user_id, username):
     db_exec("INSERT OR IGNORE INTO users (user_id, username, reg_date) VALUES (?, ?, ?)", (user_id, username, datetime.now().isoformat()))
+    if user_id == ADMIN_ID:
+        db_exec("UPDATE users SET role = 'admin' WHERE user_id = ?", (user_id,))
 
 def update_user_role(user_id, role):
     db_exec("UPDATE users SET role = ? WHERE user_id = ?", (role, user_id))
@@ -176,10 +177,12 @@ def get_main_keyboard(user_id: int):
     builder.row(InlineKeyboardButton(text="💼 Мои сделки", callback_data="my_deals"), InlineKeyboardButton(text="💎 Рефералы", callback_data="referrals"))
     builder.row(InlineKeyboardButton(text="ℹ️ Подробнее", callback_data="details"), InlineKeyboardButton(text="📩 Реквизиты", callback_data="requisites"))
     builder.row(InlineKeyboardButton(text="👋 Поддержка", url=SUPPORT_LINK), InlineKeyboardButton(text="🌍 Язык", callback_data="lang"))
-    if user["role"] == "admin":
+    
+    if user["role"] == "admin" or user_id == ADMIN_ID:
         builder.row(InlineKeyboardButton(text="👑 Админ-панель", callback_data="admin_panel"))
     elif user["role"] == "moder":
         builder.row(InlineKeyboardButton(text="🛡 Модер: Начислить", callback_data="moder_topup"))
+        
     return builder.as_markup()
 
 def get_admin_panel_keyboard():
@@ -223,6 +226,11 @@ async def send_subscription_message(message: types.Message, state: FSMContext):
 
 # ================= СТАРТ =================
 
+@dp.message(Command("admin"))
+async def cmd_admin_panel(message: types.Message):
+    if message.from_user.id != ADMIN_ID: return
+    await message.answer("👑 <b>Админ-панель</b>", reply_markup=get_admin_panel_keyboard(), parse_mode="HTML")
+
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message, state: FSMContext):
     await state.clear()
@@ -245,10 +253,8 @@ async def cmd_start(message: types.Message, state: FSMContext):
     )
     banner_id = get_setting("banner_video_id")
     if banner_id:
-        try:
-            await message.answer_video(video=banner_id, caption=text, reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
-        except:
-            await message.answer(text, reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
+        try: await message.answer_video(video=banner_id, caption=text, reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
+        except: await message.answer(text, reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
     else:
         await message.answer(text, reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
 
@@ -257,8 +263,7 @@ async def check_subs_done(callback: types.CallbackQuery, state: FSMContext):
     if await check_user_subscriptions(callback.from_user.id):
         await callback.message.delete()
         await cmd_start(callback.message, state)
-    else:
-        await callback.answer("❌ Вы подписались не на все каналы!", show_alert=True)
+    else: await callback.answer("❌ Вы подписались не на все каналы!", show_alert=True)
 
 @dp.callback_query(F.data == "back_to_menu")
 async def cmd_back(callback: types.CallbackQuery, state: FSMContext):
@@ -276,7 +281,7 @@ async def cmd_back(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "admin_panel")
 async def show_admin_panel(callback: types.CallbackQuery):
-    if get_user(callback.from_user.id)["role"] != "admin": return
+    if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return
     await callback.message.edit_text("👑 <b>Админ-панель</b>\n\nУправление ботом:", reply_markup=get_admin_panel_keyboard(), parse_mode="HTML")
 
 @dp.callback_query(F.data == "admin_set_banner")
@@ -314,8 +319,7 @@ async def admin_add_channel_process(message: types.Message, state: FSMContext):
         add_channel(str(chat.id), link, chat.title)
         await message.answer(f"✅ Канал <b>{chat.title}</b> добавлен!", reply_markup=get_main_keyboard(message.from_user.id), parse_mode="HTML")
         await state.set_state(Form.main_menu)
-    except Exception as e:
-        await message.answer(f"❌ Ошибка: {e}")
+    except Exception as e: await message.answer(f"❌ Ошибка: {e}")
 
 @dp.callback_query(F.data.startswith("admin_del_channel:"))
 async def admin_del_channel(callback: types.CallbackQuery):
