@@ -179,6 +179,176 @@ async def cmd_back(cb: types.CallbackQuery, state: FSMContext):
     await safe_edit(cb.message, "Добро пожаловать 👋\n\n💼 <b>FunPay</b> — Мы специализированный сервис.\n\n🔐 Выберите раздел:", get_main_kb(cb.from_user.id))
     await cb.answer()
 
+# ================= БАЛАНС И ПОПОЛНЕНИЕ =================
+@dp.callback_query(F.data == "my_balance")
+async def show_bal(cb: types.CallbackQuery):
+    bal = get_user(cb.from_user.id)["balance"]
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💳 Пополнить", callback_data="topup_menu")).row(InlineKeyboardButton(text="🏧 Вывести", callback_data="withdraw_menu")).row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
+    await safe_edit(cb.message, f"💰 <b>Ваш баланс:</b> {bal:.2f} ₽\n\nВыберите действие:", b.as_markup()); await cb.answer()
+
+@dp.callback_query(F.data == "topup_menu")
+async def show_topup(cb: types.CallbackQuery):
+    text = "💳 <b>Пополнение баланса</b>\n\nВыберите метод:"
+    b = InlineKeyboardBuilder()
+    b.row(InlineKeyboardButton(text="💎 CryptoBot", callback_data="top_crypto"))
+    b.row(InlineKeyboardButton(text="⭐️ Звёзды (+15%)", callback_data="top_stars"))
+    b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="my_balance"))
+    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
+
+@dp.callback_query(F.data == "top_crypto")
+async def top_crypto(cb: types.CallbackQuery, state: FSMContext):
+    await state.set_state(Form.topup)
+    await state.update_data(method="crypto")
+    await safe_edit(cb.message, "💎 <b>CryptoBot</b>\n\nВведите сумму в рублях:\n(В тестовом режиме зачислится автоматически)")
+
+@dp.callback_query(F.data == "top_stars")
+async def top_stars(cb: types.CallbackQuery, state: FSMContext):
+    await state.set_state(Form.topup)
+    await state.update_data(method="stars")
+    await safe_edit(cb.message, "⭐️ <b>Звёзды</b>\n\nВведите сумму в рублях (к зачислению).\nКомиссия 15%.")
+
+@dp.message(Form.topup)
+async def process_topup(m: types.Message, state: FSMContext):
+    try: amt = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите число:")
+    if amt < 10: return await m.answer("❌ Минимум 10 ₽")
+    
+    data = await state.get_data(); method = data.get("method")
+    update_bal(m.from_user.id, amt)
+    
+    if method == "stars":
+        stars = int(amt * 1.15)
+        msg = f"✅ Баланс пополнен на {amt:.2f} ₽ (Списано {stars} ⭐️)."
+    else: msg = f"✅ Баланс пополнен на {amt:.2f} ₽ через CryptoBot!"
+    
+    await m.answer(msg, reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
+
+# ================= ВЫВОД =================
+@dp.callback_query(F.data == "withdraw_menu")
+async def show_wd(cb: types.CallbackQuery, state: FSMContext):
+    bal = get_user(cb.from_user.id)["balance"]
+    if bal <= 0: return await cb.answer("❌ Нет средств", show_alert=True)
+    await state.set_state(Form.wd_cur)
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💎 USDT", callback_data="wd:usdt"), InlineKeyboardButton(text="💠 GRAM", callback_data="wd:gram")).row(InlineKeyboardButton(text="⭐️ STARS", callback_data="wd:stars"), InlineKeyboardButton(text="₽ RUB", callback_data="wd:rub")).row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
+    await safe_edit(cb.message, f"🏧 <b>Вывод</b>\n\n💰 Баланс: {bal:.2f} ₽", b.as_markup()); await cb.answer()
+
+@dp.callback_query(F.data.startswith("wd:"))
+async def wd_cur(cb: types.CallbackQuery, state: FSMContext):
+    cur = cb.data.split(":")[1]; await state.update_data(wd_cur=cur)
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu"))
+    if cur in ["usdt", "gram"]: await state.set_state(Form.wd_wal); text = f"💎 <b>Вывод {cur.upper()}</b>\n\nАдрес кошелька:"
+    elif cur == "stars": await state.set_state(Form.wd_stars); text = f"⭐️ <b>Вывод STARS</b>\n\nКод:"
+    elif cur == "rub": await state.set_state(Form.wd_bank); text = f"₽ <b>Вывод RUB</b>\n\nБанк:"
+    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
+
+@dp.message(Form.wd_wal)
+async def wd_wal(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
+@dp.message(Form.wd_stars)
+async def wd_stars(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
+@dp.message(Form.wd_bank)
+async def wd_bank(m: types.Message, state: FSMContext): await state.update_data(wd_bank=m.text.strip()); await state.set_state(Form.wd_phone); await m.answer("📱 Номер/карта:")
+@dp.message(Form.wd_phone)
+async def wd_phone(m: types.Message, state: FSMContext): await state.update_data(wd_phone=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
+
+@dp.message(Form.wd_amt)
+async def wd_amt(m: types.Message, state: FSMContext):
+    try: amt = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите сумму:")
+    d = await state.get_data(); bal = get_user(m.from_user.id)["balance"]
+    if amt > bal: return await m.answer(f"❌ Недостаточно средств! Баланс: {bal:.2f} ₽")
+    update_bal(m.from_user.id, -amt)
+    cur = d.get("wd_cur").upper(); wal = d.get("wd_wal", "-"); bank = d.get("wd_bank", "-"); ph = d.get("wd_phone", "-")
+    txt = f"🏧 <b>Заявка!</b>\n\n👤 @{m.from_user.username} ({m.from_user.id})\n💰 {amt:.2f} ₽\n💎 {cur}\n\n"
+    if cur in ["USDT", "GRAM"]: txt += f"🏦 <code>{wal}</code>"
+    elif cur == "STARS": txt += f"🎁 <code>{wal}</code>"
+    elif cur == "RUB": txt += f"🏦 {bank}\n📱 <code>{ph}</code>"
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Выплачено", callback_data=f"wd_ok:{m.from_user.id}:{amt}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"wd_no:{m.from_user.id}:{amt}"))
+    await bot.send_message(ADMIN_ID, txt, reply_markup=b.as_markup())
+    await m.answer("⏳ <b>Заявка создана!</b>", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
+
+@dp.callback_query(F.data.startswith("wd_ok:"))
+async def wd_ok(cb: types.CallbackQuery):
+    if cb.from_user.id != ADMIN_ID: return
+    _, u_id, amt = cb.data.split(":"); await bot.send_message(int(u_id), f"✅ <b>Вывод одобрен!</b>\n\n{float(amt):.2f} ₽ выплачено.")
+    await safe_edit(cb.message, f"✅ Выплата {float(amt):.2f} ₽ подтверждена."); await cb.answer()
+
+@dp.callback_query(F.data.startswith("wd_no:"))
+async def wd_no(cb: types.CallbackQuery):
+    if cb.from_user.id != ADMIN_ID: return
+    _, u_id, amt = cb.data.split(":"); update_bal(int(u_id), float(amt))
+    await bot.send_message(int(u_id), f"❌ <b>Вывод отклонен!</b>\n\n{float(amt):.2f} ₽ возвращено.")
+    await safe_edit(cb.message, f"❌ Заявка {u_id} отклонена."); await cb.answer()
+
+# ================= СДЕЛКИ =================
+@dp.callback_query(F.data == "create_deal")
+async def create_deal(cb: types.CallbackQuery, state: FSMContext):
+    if get_user(cb.from_user.id)["balance"] <= 0: return await cb.answer("❌ Недостаточно средств!", show_alert=True)
+    await state.set_state(Form.cr_link)
+    await safe_edit(cb.message, "🖼 <b>Шаг 1 из 3</b>\n\nСсылка на NFT:", InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")).as_markup())
+    await cb.answer()
+
+@dp.message(Form.cr_link)
+async def cr_link(m: types.Message, state: FSMContext):
+    if "t.me/" not in m.text and "fragment.com" not in m.text: return await m.answer("❌ Ссылка на NFT:")
+    await state.update_data(nft=m.text); await state.set_state(Form.cr_desc); await m.answer("📝 <b>Шаг 2 из 3</b>\n\nОписание:")
+
+@dp.message(Form.cr_desc)
+async def cr_desc(m: types.Message, state: FSMContext): await state.update_data(desc=m.text); await state.set_state(Form.cr_price); await m.answer("💰 <b>Шаг 3 из 3</b>\n\nЦена (без 3%):")
+@dp.message(Form.cr_price)
+async def cr_price(m: types.Message, state: FSMContext):
+    try: prc = float(m.text.replace(',', '.'))
+    except: return await m.answer("❌ Введите цену:")
+    if get_user(m.from_user.id)["balance"] < prc: await m.answer("❌ Мало средств!", reply_markup=get_main_kb(m.from_user.id)); await state.clear(); return
+    d = await state.get_data(); code = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(10)).upper()
+    save_deal(code, {"buyer_id": m.from_user.id, "seller_id": None, "nft_link": d["nft"], "description": d["desc"], "price": prc, "status": "waiting_seller", "created_at": datetime.now().isoformat()})
+    await m.answer(f"✅ <b>Сделка создана!</b>\n\n🔑 Код: <code>{code}</code>\n💰 Цена: {prc:.2f} ₽\n\nПродавец вводит /enter_code", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
+
+@dp.message(Command("enter_code"))
+async def ent_code(m: types.Message, state: FSMContext): await m.answer("Код сделки:"); await state.set_state(Form.ent_code)
+
+@dp.message(Form.ent_code)
+async def ent_code_proc(m: types.Message, state: FSMContext):
+    code = m.text.strip().upper(); d = get_deal(code)
+    if not d or d["status"] != "waiting_seller": await m.answer("❌ Не найдена."); await state.clear(); return
+    if d["buyer_id"] == m.from_user.id: await m.answer("❌ Вы покупатель."); await state.clear(); return
+    d["seller_id"] = m.from_user.id; d["status"] = "pending_seller"; save_deal(code, d)
+    txt = f"📦 <b>Заказ!</b>\n\n🔗 {d['nft_link']}\n📝 {d['description']}\n💰 {d['price']:.2f} ₽\n\nПринять?"
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Принять", callback_data=f"acc:{code}"), InlineKeyboardButton(text="❌ Отклонить", callback_data="back_to_menu"))
+    await m.answer(txt, reply_markup=b.as_markup(), link_preview_options=LinkPreviewOptions(url=d["nft_link"])); await state.clear()
+
+@dp.callback_query(F.data.startswith("acc:"))
+async def acc(cb: types.CallbackQuery):
+    code = cb.data.split(":")[1]; d = get_deal(code)
+    if not d or d["status"] != "pending_seller": return await cb.answer("❌ Обработано.")
+    d["status"] = "waiting_pay"; save_deal(code, d); await safe_edit(cb.message, "✅ Заказ принят. Ждем оплаты.")
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💳 Оплатить", callback_data=f"pay:{code}"))
+    await bot.send_message(d["buyer_id"], f"🔔 <b>Продавец принял!</b>\n\n🔗 {d['nft_link']}\n💰 {d['price']:.2f} ₽", reply_markup=b.as_markup()); await cb.answer()
+
+@dp.callback_query(F.data.startswith("pay:"))
+async def pay(cb: types.CallbackQuery):
+    code = cb.data.split(":")[1]; d = get_deal(code)
+    if get_user(cb.from_user.id)["balance"] < d["price"]: return await cb.answer("❌ Мало средств!", show_alert=True)
+    update_bal(cb.from_user.id, -d["price"]); d["status"] = "paid"; save_deal(code, d); await safe_edit(cb.message, "✅ Оплачено! Ждите NFT.")
+    txt = f"💰 <b>Оплачено!</b>\n\n🔗 {d['nft_link']}\n💵 {d['price']:.2f} ₽\n\n📌 Подарите NFT <b>@{NFT_GIFT_ACCOUNT}</b> и нажмите кнопку."
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="🎁 Подарить", url=f"tg://send_gift?to={NFT_GIFT_ACCOUNT}"), InlineKeyboardButton(text="✅ Я передал", callback_data=f"sent:{code}"))
+    await bot.send_message(d["seller_id"], txt, reply_markup=b.as_markup(), link_preview_options=LinkPreviewOptions(url=d["nft_link"])); await cb.answer()
+
+@dp.callback_query(F.data.startswith("sent:"))
+async def sent(cb: types.CallbackQuery):
+    code = cb.data.split(":")[1]; d = get_deal(code); await safe_edit(cb.message, "✅ Ждите проверки.")
+    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"adm_ok:{code}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm_no:{code}"))
+    await bot.send_message(ADMIN_ID, f"⚖️ <b>Проверка</b> #{code}\n\n🔗 {d['nft_link']}\n💵 {d['price']:.2f} ₽\n👤 {d['seller_id']}\n👥 {d['buyer_id']}", reply_markup=b.as_markup()); await cb.answer()
+
+@dp.callback_query(F.data.startswith("adm_ok:"))
+async def adm_ok(cb: types.CallbackQuery):
+    if cb.from_user.id != ADMIN_ID: return
+    code = cb.data.split(":")[1]; d = get_deal(code)
+    if not d: return
+    pay = d["price"] * 0.97; update_bal(d["seller_id"], pay); del_deal(code)
+    await bot.send_message(d["buyer_id"], "✅ Сделка завершена!", reply_markup=get_main_kb(d["buyer_id"]))
+    await bot.send_message(d["seller_id"], f"✅ Завершено! +{pay:.2f} ₽", reply_markup=get_main_kb(d["seller_id"]))
+    await safe_edit(cb.message, f"✅ Сделка #{code} завершена."); await cb.answer()
+
 # ================= АДМИН ПАНЕЛЬ =================
 @dp.callback_query(F.data == "admin_panel")
 async def show_admin_panel(cb: types.CallbackQuery):
@@ -326,138 +496,6 @@ async def admin_amt(m: types.Message, state: FSMContext):
     except: return await m.answer("❌ Введите число:")
     update_bal(u_id, amt); nb = get_user(u_id)["balance"]
     await m.answer(f"✅ Изменен на {amt:+.2f} ₽.\nБаланс: {nb:.2f} ₽", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
-
-# ================= БАЛАНС =================
-@dp.callback_query(F.data == "my_balance")
-async def show_bal(cb: types.CallbackQuery):
-    bal = get_user(cb.from_user.id)["balance"]
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💳 Пополнить", callback_data="topup_menu")).row(InlineKeyboardButton(text="🏧 Вывести", callback_data="withdraw_menu")).row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    await safe_edit(cb.message, f"💰 <b>Баланс:</b> {bal:.2f} ₽", b.as_markup()); await cb.answer()
-
-@dp.callback_query(F.data == "withdraw_menu")
-async def show_wd(cb: types.CallbackQuery, state: FSMContext):
-    bal = get_user(cb.from_user.id)["balance"]
-    if bal <= 0: return await cb.answer("❌ Нет средств", show_alert=True)
-    await state.set_state(Form.wd_cur)
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💎 USDT", callback_data="wd:usdt"), InlineKeyboardButton(text="💠 GRAM", callback_data="wd:gram")).row(InlineKeyboardButton(text="⭐️ STARS", callback_data="wd:stars"), InlineKeyboardButton(text="₽ RUB", callback_data="wd:rub")).row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    await safe_edit(cb.message, f"🏧 <b>Вывод</b>\n\n💰 Баланс: {bal:.2f} ₽", b.as_markup()); await cb.answer()
-
-@dp.callback_query(F.data.startswith("wd:"))
-async def wd_cur(cb: types.CallbackQuery, state: FSMContext):
-    cur = cb.data.split(":")[1]; await state.update_data(wd_cur=cur)
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu"))
-    if cur in ["usdt", "gram"]: await state.set_state(Form.wd_wal); text = f"💎 <b>Вывод {cur.upper()}</b>\n\nАдрес кошелька:"
-    elif cur == "stars": await state.set_state(Form.wd_stars); text = f"⭐️ <b>Вывод STARS</b>\n\nКод:"
-    elif cur == "rub": await state.set_state(Form.wd_bank); text = f"₽ <b>Вывод RUB</b>\n\nБанк:"
-    await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
-
-@dp.message(Form.wd_wal)
-async def wd_wal(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
-@dp.message(Form.wd_stars)
-async def wd_stars(m: types.Message, state: FSMContext): await state.update_data(wd_wal=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
-@dp.message(Form.wd_bank)
-async def wd_bank(m: types.Message, state: FSMContext): await state.update_data(wd_bank=m.text.strip()); await state.set_state(Form.wd_phone); await m.answer("📱 Номер/карта:")
-@dp.message(Form.wd_phone)
-async def wd_phone(m: types.Message, state: FSMContext): await state.update_data(wd_phone=m.text.strip()); await state.set_state(Form.wd_amt); await m.answer("💰 Сумма:")
-
-@dp.message(Form.wd_amt)
-async def wd_amt(m: types.Message, state: FSMContext):
-    try: amt = float(m.text.replace(',', '.'))
-    except: return await m.answer("❌ Введите сумму:")
-    d = await state.get_data(); bal = get_user(m.from_user.id)["balance"]
-    if amt > bal: return await m.answer(f"❌ Недостаточно средств! Баланс: {bal:.2f} ₽")
-    update_bal(m.from_user.id, -amt)
-    cur = d.get("wd_cur").upper(); wal = d.get("wd_wal", "-"); bank = d.get("wd_bank", "-"); ph = d.get("wd_phone", "-")
-    txt = f"🏧 <b>Заявка!</b>\n\n👤 @{m.from_user.username} ({m.from_user.id})\n💰 {amt:.2f} ₽\n💎 {cur}\n\n"
-    if cur in ["USDT", "GRAM"]: txt += f"🏦 <code>{wal}</code>"
-    elif cur == "STARS": txt += f"🎁 <code>{wal}</code>"
-    elif cur == "RUB": txt += f"🏦 {bank}\n📱 <code>{ph}</code>"
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Выплачено", callback_data=f"wd_ok:{m.from_user.id}:{amt}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"wd_no:{m.from_user.id}:{amt}"))
-    await bot.send_message(ADMIN_ID, txt, reply_markup=b.as_markup())
-    await m.answer("⏳ <b>Заявка создана!</b>", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
-
-@dp.callback_query(F.data.startswith("wd_ok:"))
-async def wd_ok(cb: types.CallbackQuery):
-    if cb.from_user.id != ADMIN_ID: return
-    _, u_id, amt = cb.data.split(":"); await bot.send_message(int(u_id), f"✅ <b>Вывод одобрен!</b>\n\n{float(amt):.2f} ₽ выплачено.")
-    await safe_edit(cb.message, f"✅ Выплата {float(amt):.2f} ₽ подтверждена."); await cb.answer()
-
-@dp.callback_query(F.data.startswith("wd_no:"))
-async def wd_no(cb: types.CallbackQuery):
-    if cb.from_user.id != ADMIN_ID: return
-    _, u_id, amt = cb.data.split(":"); update_bal(int(u_id), float(amt))
-    await bot.send_message(int(u_id), f"❌ <b>Вывод отклонен!</b>\n\n{float(amt):.2f} ₽ возвращено.")
-    await safe_edit(cb.message, f"❌ Заявка {u_id} отклонена."); await cb.answer()
-
-# ================= СДЕЛКИ =================
-@dp.callback_query(F.data == "create_deal")
-async def create_deal(cb: types.CallbackQuery, state: FSMContext):
-    if get_user(cb.from_user.id)["balance"] <= 0: return await cb.answer("❌ Недостаточно средств!", show_alert=True)
-    await state.set_state(Form.cr_link)
-    await safe_edit(cb.message, "🖼 <b>Шаг 1 из 3</b>\n\nСсылка на NFT:", InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")).as_markup())
-    await cb.answer()
-
-@dp.message(Form.cr_link)
-async def cr_link(m: types.Message, state: FSMContext):
-    if "t.me/" not in m.text and "fragment.com" not in m.text: return await m.answer("❌ Ссылка на NFT:")
-    await state.update_data(nft=m.text); await state.set_state(Form.cr_desc); await m.answer("📝 <b>Шаг 2 из 3</b>\n\nОписание:")
-
-@dp.message(Form.cr_desc)
-async def cr_desc(m: types.Message, state: FSMContext): await state.update_data(desc=m.text); await state.set_state(Form.cr_price); await m.answer("💰 <b>Шаг 3 из 3</b>\n\nЦена (без 3%):")
-@dp.message(Form.cr_price)
-async def cr_price(m: types.Message, state: FSMContext):
-    try: prc = float(m.text.replace(',', '.'))
-    except: return await m.answer("❌ Введите цену:")
-    if get_user(m.from_user.id)["balance"] < prc: await m.answer("❌ Мало средств!", reply_markup=get_main_kb(m.from_user.id)); await state.clear(); return
-    d = await state.get_data(); code = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(10)).upper()
-    save_deal(code, {"buyer_id": m.from_user.id, "seller_id": None, "nft_link": d["nft"], "description": d["desc"], "price": prc, "status": "waiting_seller", "created_at": datetime.now().isoformat()})
-    await m.answer(f"✅ <b>Сделка создана!</b>\n\n🔑 Код: <code>{code}</code>\n💰 Цена: {prc:.2f} ₽\n\nПродавец вводит /enter_code", reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
-
-@dp.message(Command("enter_code"))
-async def ent_code(m: types.Message, state: FSMContext): await m.answer("Код сделки:"); await state.set_state(Form.ent_code)
-
-@dp.message(Form.ent_code)
-async def ent_code_proc(m: types.Message, state: FSMContext):
-    code = m.text.strip().upper(); d = get_deal(code)
-    if not d or d["status"] != "waiting_seller": await m.answer("❌ Не найдена."); await state.clear(); return
-    if d["buyer_id"] == m.from_user.id: await m.answer("❌ Вы покупатель."); await state.clear(); return
-    d["seller_id"] = m.from_user.id; d["status"] = "pending_seller"; save_deal(code, d)
-    txt = f"📦 <b>Заказ!</b>\n\n🔗 {d['nft_link']}\n📝 {d['description']}\n💰 {d['price']:.2f} ₽\n\nПринять?"
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Принять", callback_data=f"acc:{code}"), InlineKeyboardButton(text="❌ Отклонить", callback_data="back_to_menu"))
-    await m.answer(txt, reply_markup=b.as_markup(), link_preview_options=LinkPreviewOptions(url=d["nft_link"])); await state.clear()
-
-@dp.callback_query(F.data.startswith("acc:"))
-async def acc(cb: types.CallbackQuery):
-    code = cb.data.split(":")[1]; d = get_deal(code)
-    if not d or d["status"] != "pending_seller": return await cb.answer("❌ Обработано.")
-    d["status"] = "waiting_pay"; save_deal(code, d); await safe_edit(cb.message, "✅ Заказ принят. Ждем оплаты.")
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="💳 Оплатить", callback_data=f"pay:{code}"))
-    await bot.send_message(d["buyer_id"], f"🔔 <b>Продавец принял!</b>\n\n🔗 {d['nft_link']}\n💰 {d['price']:.2f} ₽", reply_markup=b.as_markup()); await cb.answer()
-
-@dp.callback_query(F.data.startswith("pay:"))
-async def pay(cb: types.CallbackQuery):
-    code = cb.data.split(":")[1]; d = get_deal(code)
-    if get_user(cb.from_user.id)["balance"] < d["price"]: return await cb.answer("❌ Мало средств!", show_alert=True)
-    update_bal(cb.from_user.id, -d["price"]); d["status"] = "paid"; save_deal(code, d); await safe_edit(cb.message, "✅ Оплачено! Ждите NFT.")
-    txt = f"💰 <b>Оплачено!</b>\n\n🔗 {d['nft_link']}\n💵 {d['price']:.2f} ₽\n\n📌 Подарите NFT <b>@{NFT_GIFT_ACCOUNT}</b> и нажмите кнопку."
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="🎁 Подарить", url=f"tg://send_gift?to={NFT_GIFT_ACCOUNT}"), InlineKeyboardButton(text="✅ Я передал", callback_data=f"sent:{code}"))
-    await bot.send_message(d["seller_id"], txt, reply_markup=b.as_markup(), link_preview_options=LinkPreviewOptions(url=d["nft_link"])); await cb.answer()
-
-@dp.callback_query(F.data.startswith("sent:"))
-async def sent(cb: types.CallbackQuery):
-    code = cb.data.split(":")[1]; d = get_deal(code); await safe_edit(cb.message, "✅ Ждите проверки.")
-    b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"adm_ok:{code}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"adm_no:{code}"))
-    await bot.send_message(ADMIN_ID, f"⚖️ <b>Проверка</b> #{code}\n\n🔗 {d['nft_link']}\n💵 {d['price']:.2f} ₽\n👤 {d['seller_id']}\n👥 {d['buyer_id']}", reply_markup=b.as_markup()); await cb.answer()
-
-@dp.callback_query(F.data.startswith("adm_ok:"))
-async def adm_ok(cb: types.CallbackQuery):
-    if cb.from_user.id != ADMIN_ID: return
-    code = cb.data.split(":")[1]; d = get_deal(code)
-    if not d: return
-    pay = d["price"] * 0.97; update_bal(d["seller_id"], pay); del_deal(code)
-    await bot.send_message(d["buyer_id"], "✅ Сделка завершена!", reply_markup=get_main_kb(d["buyer_id"]))
-    await bot.send_message(d["seller_id"], f"✅ Завершено! +{pay:.2f} ₽", reply_markup=get_main_kb(d["seller_id"]))
-    await safe_edit(cb.message, f"✅ Сделка #{code} завершена."); await cb.answer()
 
 # ================= ПРОЧЕЕ =================
 @dp.callback_query(F.data == "details")
