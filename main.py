@@ -137,7 +137,6 @@ def get_admin_panel_keyboard():
     builder.row(InlineKeyboardButton(text="📺 Подписки", callback_data="admin_subs"))
     builder.row(InlineKeyboardButton(text="🖼 Видео-баннер", callback_data="admin_set_banner"))
     builder.row(InlineKeyboardButton(text="💾 Скачать БД", callback_data="admin_download_db"), InlineKeyboardButton(text="📤 Загрузить БД", callback_data="admin_upload_db"))
-    builder.row(InlineKeyboardButton(text="🔄 Обновить", callback_data="admin_panel"))
     builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
     return builder.as_markup()
 
@@ -224,33 +223,20 @@ async def check_subs_done(callback: types.CallbackQuery, state: FSMContext):
         await cmd_start(callback.message, state)
     else: await callback.answer("❌ Вы подписались не на все каналы!", show_alert=True)
 
-@dp.callback_query(F.data == "back_to_menu")
-async def cmd_back(callback: types.CallbackQuery, state: FSMContext):
-    await state.clear()
-    await state.set_state(Form.main_menu)
-    text = "Добро пожаловать 👋\n\n💼 <b>FunPay</b> — Мы специализированный сервис по обеспечению безопасности вне биржевых сделок.\n\n🔐 Выберите нужный раздел ниже:"
-    banner_id = get_setting("banner_video_id")
-    try: await callback.message.delete()
-    except: pass
-    if banner_id:
-        try: await bot.send_video(callback.from_user.id, video=banner_id)
-        except: pass
-    await bot.send_message(callback.from_user.id, text, reply_markup=get_main_keyboard(callback.from_user.id), parse_mode="HTML")
-    await callback.answer()
-
 # ================= АДМИН ПАНЕЛЬ =================
 
 @dp.callback_query(F.data == "admin_panel")
 async def show_admin_panel(callback: types.CallbackQuery):
     try:
-        # ИСПРАВЛЕНИЕ: Пропускаем, если это главный админ, даже если в БД роль "user"
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": 
             return await callback.answer("❌ Нет доступа", show_alert=True)
             
-        await callback.message.edit_text("👑 <b>Админ-панель</b>\n\nУправление ботом:", reply_markup=get_admin_panel_keyboard(), parse_mode="HTML")
+        text = "👑 <b>Админ-панель</b>\n\nУправление ботом:"
+        keyboard = get_admin_panel_keyboard()
+        
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, text, reply_markup=keyboard, parse_mode="HTML")
         await callback.answer()
-    except TelegramBadRequest:
-        await callback.answer("Обновлено")
     except Exception as e:
         await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -259,7 +245,8 @@ async def admin_set_banner(callback: types.CallbackQuery, state: FSMContext):
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_waiting_banner)
-        await callback.message.edit_text("🖼 <b>Видео-баннер</b>\n\nОтправьте видео.", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "🖼 <b>Видео-баннер</b>\n\nОтправьте видео.", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -274,7 +261,8 @@ async def admin_save_banner(message: types.Message, state: FSMContext):
 async def admin_subs_menu(callback: types.CallbackQuery):
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
-        await callback.message.edit_text("📺 <b>Обязательные подписки</b>\n\n⚠️ <i>Бот должен быть админом в канале!</i>", reply_markup=get_subs_admin_keyboard(), parse_mode="HTML")
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "📺 <b>Обязательные подписки</b>\n\n⚠️ <i>Бот должен быть админом в канале!</i>", reply_markup=get_subs_admin_keyboard(), parse_mode="HTML")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -283,7 +271,8 @@ async def admin_add_channel_start(callback: types.CallbackQuery, state: FSMConte
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_add_channel)
-        await callback.message.edit_text("➕ Отправьте <b>@username</b> или <b>ID</b> канала:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_subs")).as_markup())
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "➕ Отправьте <b>@username</b> или <b>ID</b> канала:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_subs")).as_markup())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -305,7 +294,8 @@ async def admin_del_channel(callback: types.CallbackQuery):
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         remove_channel(callback.data.split(":")[1])
-        await callback.message.edit_text("✅ Канал удален.", reply_markup=get_subs_admin_keyboard())
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "✅ Канал удален.", reply_markup=get_subs_admin_keyboard())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -314,7 +304,8 @@ async def admin_broadcast_start(callback: types.CallbackQuery, state: FSMContext
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_broadcast)
-        await callback.message.edit_text("📢 <b>Рассылка</b>\n\nОтправьте сообщение:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "📢 <b>Рассылка</b>\n\nОтправьте сообщение:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -346,7 +337,8 @@ async def admin_upload_db_prompt(callback: types.CallbackQuery, state: FSMContex
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_waiting_db)
-        await callback.message.edit_text("📤 Отправьте файл <code>bot_data.db</code>:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "📤 Отправьте файл <code>bot_data.db</code>:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -376,7 +368,9 @@ async def admin_users_list(callback: types.CallbackQuery):
         if (page+1)*10 < len(users): nav.button(text="Вперед ➡️", callback_data=f"admin_users_list:{page+1}")
         nav.row(InlineKeyboardButton(text="⬅️ В админку", callback_data="admin_panel"))
         builder.attach(nav)
-        await callback.message.edit_text(f"👥 <b>Пользователи</b> (Стр. {page+1})\nВсего: {len(users)}\n\nВыберите:", reply_markup=builder.as_markup(), parse_mode="HTML")
+        
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, f"👥 <b>Пользователи</b> (Стр. {page+1})\nВсего: {len(users)}\n\nВыберите:", reply_markup=builder.as_markup(), parse_mode="HTML")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -398,7 +392,9 @@ async def admin_user_info(callback: types.CallbackQuery):
         if user["is_blocked"]: builder.row(InlineKeyboardButton(text="🟢 Разблокировать", callback_data=f"admin_block:{u_id}:0"))
         else: builder.row(InlineKeyboardButton(text="🔴 Заблокировать", callback_data=f"admin_block:{u_id}:1"))
         builder.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_users_list:0"))
-        await callback.message.edit_text(text, reply_markup=builder.as_markup(), parse_mode="HTML")
+        
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, text, reply_markup=builder.as_markup(), parse_mode="HTML")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -421,7 +417,9 @@ async def admin_edit_balance_start(callback: types.CallbackQuery, state: FSMCont
     try:
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         u_id = int(callback.data.split(":")[1]); await state.update_data(adm_user_id=u_id); await state.set_state(Form.admin_enter_amount)
-        await callback.message.edit_text(f"💸 <b>Изменение баланса</b> (ID: {u_id})\n\nВведите сумму:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data=f"admin_user_info:{u_id}")).as_markup())
+        
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, f"💸 <b>Изменение баланса</b> (ID: {u_id})\n\nВведите сумму:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data=f"admin_user_info:{u_id}")).as_markup())
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
@@ -433,7 +431,9 @@ async def moder_topup_start(callback: types.CallbackQuery, state: FSMContext):
         user = get_user(callback.from_user.id)
         if user["role"] not in ["moder", "admin"] and callback.from_user.id != ADMIN_ID: return await callback.answer("❌ Нет прав.", show_alert=True)
         await state.update_data(adm_user_id=callback.from_user.id); await state.set_state(Form.admin_enter_amount)
-        await callback.message.edit_text("🛡 <b>Начисление себе</b>\n\nВведите сумму:", parse_mode="HTML")
+        
+        await callback.message.delete()
+        await bot.send_message(callback.from_user.id, "🛡 <b>Начисление себе</b>\n\nВведите сумму:", parse_mode="HTML")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
