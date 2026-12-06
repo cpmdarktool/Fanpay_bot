@@ -5,6 +5,8 @@ import string
 import asyncio
 import os
 
+import aiohttp
+from aiohttp import web
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -22,6 +24,9 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
 # Конфигурация бота
 BOT_TOKEN = os.getenv("BOT_TOKEN")  # Задаётся в Environment Variables на Render
 ADMIN_ID = 8850701296  # ID администратора
+
+# Ссылка для самопинга на Render
+SELF_URL = "https://fanpay-bot-73h9.onrender.com"
 
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN не задан! Добавь его в Environment Variables на Render.")
@@ -583,8 +588,44 @@ async def check_expired_deals():
             if deal["buyer_id"] in user_deals:
                 del user_deals[deal["buyer_id"]]
 
+# ============ ВЕБ-СЕРВЕР + САМОПИНГ ============
+
+async def health_check(request):
+    """Эндпоинт, который дергает сам себя бот"""
+    return web.Response(text="Bot is running")
+
+async def start_web_server():
+    """Поднимаем HTTP-сервер на порту Render"""
+    app = web.Application()
+    app.router.add_get("/", health_check)
+    app.router.add_get("/health", health_check)
+    
+    port = int(os.environ.get("PORT", 10000))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+    print(f"✅ Web server started on port {port}")
+
+async def self_ping():
+    """Бот сам стучится на свой Render URL каждые 10 минут, чтобы не засыпать"""
+    ping_url = f"{SELF_URL.rstrip('/')}/health"
+    print(f"🔁 Самопинг запущен: {ping_url}")
+    
+    await asyncio.sleep(30)  # Даём серверу подняться
+    async with aiohttp.ClientSession() as session:
+        while True:
+            try:
+                async with session.get(ping_url, timeout=10) as resp:
+                    print(f"🔁 Самопинг: {resp.status}")
+            except Exception as e:
+                print(f"⚠️ Самопинг не удался: {e}")
+            await asyncio.sleep(600)  # 10 минут
+
 async def main():
     asyncio.create_task(check_expired_deals())
+    await start_web_server()
+    asyncio.create_task(self_ping())
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
