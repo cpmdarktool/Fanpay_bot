@@ -422,13 +422,28 @@ async def withdraw_choose_currency(callback: types.CallbackQuery, state: FSMCont
     await callback.message.edit_text(text, reply_markup=builder.as_markup(), parse_mode="HTML")
 
 @dp.message(Form.withdraw_enter_wallet)
-async def withdraw_wallet(message: types.Message, state: FSMContext): await state.update_data(wd_wallet=message.text.strip()); await state.set_state(Form.withdraw_enter_amount); await message.answer("💰 Введите сумму:")
+async def withdraw_wallet(message: types.Message, state: FSMContext):
+    await state.update_data(wd_wallet=message.text.strip())
+    await state.set_state(Form.withdraw_enter_amount)
+    await message.answer("💰 Введите сумму:")
+
 @dp.message(Form.withdraw_enter_stars_code)
-async def withdraw_stars_code(message: types.Message, state: FSMContext): await state.update_data(wd_wallet=message.text.strip()); await state.set_state(Form.withdraw_enter_amount); await message.answer("💰 Введите сумму:")
+async def withdraw_stars_code(message: types.Message, state: FSMContext):
+    await state.update_data(wd_wallet=message.text.strip())
+    await state.set_state(Form.withdraw_enter_amount)
+    await message.answer("💰 Введите сумму:")
+
 @dp.message(Form.withdraw_enter_bank)
-async def withdraw_bank(message: types.Message, state: FSMContext): await state.update_data(wd_bank=message.text.strip()); await state.set_state(Form.withdraw_enter_phone); await message.answer("📱 Введите номер телефона/карты:")
+async def withdraw_bank(message: types.Message, state: FSMContext):
+    await state.update_data(wd_bank=message.text.strip())
+    await state.set_state(Form.withdraw_enter_phone)
+    await message.answer("📱 Введите номер телефона/карты:")
+
 @dp.message(Form.withdraw_enter_phone)
-async def withdraw_phone(message: types.Message, state: FSMContext): await state.update_data(wd_phone=message.text.strip()); await state.set_state(Form.withdraw_enter_amount); await message.answer("💰 Введите сумму:")
+async def withdraw_phone(message: types.Message, state: FSMContext):
+    await state.update_data(wd_phone=message.text.strip())
+    await state.set_state(Form.withdraw_enter_amount)
+    await message.answer("💰 Введите сумму:")
 
 @dp.message(Form.withdraw_enter_amount)
 async def withdraw_amount(message: types.Message, state: FSMContext):
@@ -468,34 +483,51 @@ async def create_deal_start(callback: types.CallbackQuery, state: FSMContext):
 @dp.message(Form.creating_deal_nft_link)
 async def process_nft_link(message: types.Message, state: FSMContext):
     if "t.me/" not in message.text and "fragment.com" not in message.text: return await message.answer("❌ Отправьте корректную ссылку:")
-    await state.update_data(nft_link=message.text); await state.set_state(Form.creating_deal_description); await message.answer("📝 <b>Шаг 2 из 3</b>\n\nВведите описание:", parse_mode="HTML")
+    await state.update_data(nft_link=message.text)
+    await state.set_state(Form.creating_deal_description)
+    await message.answer("📝 <b>Шаг 2 из 3</b>\n\nВведите описание:", parse_mode="HTML")
 
 @dp.message(Form.creating_deal_description)
 async def process_description(message: types.Message, state: FSMContext):
-    await state.update_data(description=message.text); await state.set_state(Form.creating_deal_price); await message.answer("💰 <b>Шаг 3 из 3</b>\n\nВведите цену (без учета комиссии 3%):", parse_mode="HTML")
+    await state.update_data(description=message.text)
+    await state.set_state(Form.creating_deal_price)
+    await message.answer("💰 <b>Шаг 3 из 3</b>\n\nВведите цену (без учета комиссии 3%):", parse_mode="HTML")
 
 @dp.message(Form.creating_deal_price)
 async def process_price(message: types.Message, state: FSMContext):
     try: price = float(message.text.replace(',', '.'))
     except: return await message.answer("❌ Введите цену:")
-    if get_user(message.from_user.id)["balance"] < price: await message.answer("❌ Недостаточно средств!", reply_markup=get_main_keyboard(message.from_user.id)); await state.clear(); return
-    data = await state.get_data(); deal_code = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(10)).upper()
+    if get_user(message.from_user.id)["balance"] < price:
+        await message.answer("❌ Недостаточно средств!", reply_markup=get_main_keyboard(message.from_user.id))
+        await state.clear()
+        return
+    data = await state.get_data()
+    deal_code = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(10)).upper()
     save_deal(deal_code, {"buyer_id": message.from_user.id, "seller_id": None, "nft_link": data["nft_link"], "description": data["description"], "price": price, "status": "waiting_seller", "created_at": datetime.now().isoformat()})
     await message.answer(f"✅ <b>Сделка создана!</b>\n\n🔑 Код: <code>{deal_code}</code>\n💰 Цена: {price:.2f} ₽\n\nПередайте код продавцу. Он должен ввести /enter_code", parse_mode="HTML", reply_markup=get_main_keyboard(message.from_user.id))
     await state.set_state(Form.main_menu)
 
 @dp.message(Command("enter_code"))
-async def enter_code_start(message: types.Message, state: FSMContext): await message.answer("Введите код сделки:"); await state.set_state(Form.entering_deal_code)
+async def enter_code_start(message: types.Message, state: FSMContext):
+    await message.answer("Введите код сделки:")
+    await state.set_state(Form.entering_deal_code)
 
 @dp.message(Form.entering_deal_code)
 async def seller_enter_code(message: types.Message, state: FSMContext):
     deal_code = message.text.strip().upper(); deal = get_deal(deal_code)
-    if not deal or deal["status"] != "waiting_seller": await message.answer("❌ Сделка не найдена или принята."); await state.clear(); return
-    if deal["buyer_id"] == message.from_user.id: await message.answer("❌ Вы не можете быть продавцом."); await state.clear(); return
+    if not deal or deal["status"] != "waiting_seller":
+        await message.answer("❌ Сделка не найдена или принята.")
+        await state.clear()
+        return
+    if deal["buyer_id"] == message.from_user.id:
+        await message.answer("❌ Вы не можете быть продавцом.")
+        await state.clear()
+        return
     deal["seller_id"] = message.from_user.id; deal["status"] = "pending_seller_accept"; save_deal(deal_code, deal)
     text = f"📦 <b>Новый заказ!</b>\n\n🔗 {deal['nft_link']}\n📝 {deal['description']}\n💰 Цена: {deal['price']:.2f} ₽\n\nПринять заказ?"
     builder = InlineKeyboardBuilder().row(InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_deal:{deal_code}"), InlineKeyboardButton(text="❌ Отклонить", callback_data="back_to_menu"))
-    await message.answer(text, reply_markup=builder.as_markup(), parse_mode="HTML", link_preview_options=LinkPreviewOptions(url=deal["nft_link"])); await state.clear()
+    await message.answer(text, reply_markup=builder.as_markup(), parse_mode="HTML", link_preview_options=LinkPreviewOptions(url=deal["nft_link"]))
+    await state.clear()
 
 @dp.callback_query(F.data.startswith("accept_deal:"))
 async def seller_accept_deal(callback: types.CallbackQuery, state: FSMContext):
@@ -548,16 +580,27 @@ async def cmd_stub(callback: types.CallbackQuery): await callback.answer("🛠 �
 # ================= ВЕБ-СЕРВЕР =================
 
 async def health_check(request): return web.Response(text="Bot is running")
+
 async def start_web_server():
-    app = web.Application(); app.router.add_get("/", health_check); app.router.add_get("/health", health_check)
-    port = int(os.environ.get("PORT", 10000)); runner = web.AppRunner(app); await runner.setup(); site = web.TCPSite(runner, "0.0.0.0", port); await site.start()
+    app = web.Application()
+    app.router.add_get("/", health_check)
+    app.router.add_get("/health", health_check)
+    port = int(os.environ.get("PORT", 10000))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
 
 async def self_ping():
-    ping_url = f"{SELF_URL.rstrip('/')}/health"; await asyncio.sleep(30)
+    ping_url = f"{SELF_URL.rstrip('/')}/health"
+    await asyncio.sleep(30)
     async with aiohttp.ClientSession() as session:
         while True:
-            try: async with session.get(ping_url, timeout=10) as resp: pass
-            except: pass
+            try:
+                async with session.get(ping_url, timeout=10) as resp:
+                    pass
+            except Exception:
+                pass
             await asyncio.sleep(600)
 
 async def main():
