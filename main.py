@@ -3,6 +3,7 @@ from typing import Dict, Optional
 import random
 import string
 import asyncio
+import os
 
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
@@ -19,8 +20,11 @@ from aiogram.types import (
 from aiogram.utils.keyboard import InlineKeyboardBuilder, ReplyKeyboardBuilder
 
 # Конфигурация бота
-BOT_TOKEN = "8433719918:AAE3GxKyXP4WlZBDUVusDPEEsSlmLgn5doc" # Замените на ваш токен
-ADMIN_ID = 8054710484# Замените на ваш ID администратора
+BOT_TOKEN = os.getenv("BOT_TOKEN")  # Задаётся в Environment Variables на Render
+ADMIN_ID = 8850701296  # ID администратора
+
+if not BOT_TOKEN:
+    raise ValueError("BOT_TOKEN не задан! Добавь его в Environment Variables на Render.")
 
 # Адреса кошельков по умолчанию
 DEFAULT_USDT_ADDRESS = "https://t.me/send?start=IVGgr6c6IQfw"
