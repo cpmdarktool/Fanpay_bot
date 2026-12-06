@@ -664,4 +664,49 @@ async def seller_confirm_nft(callback: types.CallbackQuery, state: FSMContext):
     )
 
 @dp.callback_query(F.data.startswith("admin_complete:"))
-async def admin_complete_deal(c
+async def admin_complete_deal(callback: types.CallbackQuery):
+    deal_code = callback.data.split(":")[1]
+    deal = active_deals.get(deal_code)
+    if not deal: return
+
+    payout = deal["price"] * 0.97
+    user_balances[deal["seller_id"]] = user_balances.get(deal["seller_id"], 0.0) + payout
+    
+    await bot.send_message(deal["buyer_id"], "✅ Сделка завершена! NFT передан.", reply_markup=get_main_keyboard(deal["buyer_id"]))
+    await bot.send_message(deal["seller_id"], f"✅ Сделка завершена! На ваш баланс зачислено {payout:.2f} ₽", reply_markup=get_main_keyboard(deal["seller_id"]))
+    
+    await callback.message.edit_text(f"✅ Сделка #{deal_code} успешно завершена.")
+    del active_deals[deal_code]
+
+# ================= ВЕБ-СЕРВЕР =================
+
+async def health_check(request):
+    return web.Response(text="Bot is running")
+
+async def start_web_server():
+    app = web.Application()
+    app.router.add_get("/", health_check)
+    app.router.add_get("/health", health_check)
+    port = int(os.environ.get("PORT", 10000))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
+
+async def self_ping():
+    ping_url = f"{SELF_URL.rstrip('/')}/health"
+    await asyncio.sleep(30)
+    async with aiohttp.ClientSession() as session:
+        while True:
+            try:
+                async with session.get(ping_url, timeout=10) as resp: pass
+            except Exception: pass
+            await asyncio.sleep(600)
+
+async def main():
+    await start_web_server()
+    asyncio.create_task(self_ping())
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    asyncio.run(main())
