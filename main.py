@@ -22,7 +22,7 @@ logging.basicConfig(level=logging.INFO)
 # ================= КОНФИГУРАЦИЯ =================
 BOT_TOKEN = os.getenv("BOT_TOKEN") 
 ADMIN_ID = 8850701296
-SELF_URL = "https://fanpay-bot-h13n.onrender.com"  # <-- Новая ссылка
+SELF_URL = "https://fanpay-bot-h13n.onrender.com"
 DB_FILE = "bot_data.db"
 
 if not BOT_TOKEN:
@@ -243,6 +243,7 @@ async def cmd_back(callback: types.CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "admin_panel")
 async def show_admin_panel(callback: types.CallbackQuery):
     try:
+        # ИСПРАВЛЕНИЕ: Пропускаем, если это главный админ, даже если в БД роль "user"
         if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": 
             return await callback.answer("❌ Нет доступа", show_alert=True)
             
@@ -256,7 +257,7 @@ async def show_admin_panel(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "admin_set_banner")
 async def admin_set_banner(callback: types.CallbackQuery, state: FSMContext):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_waiting_banner)
         await callback.message.edit_text("🖼 <b>Видео-баннер</b>\n\nОтправьте видео.", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
@@ -264,7 +265,7 @@ async def admin_set_banner(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.message(Form.admin_waiting_banner, F.video)
 async def admin_save_banner(message: types.Message, state: FSMContext):
-    if get_user(message.from_user.id)["role"] != "admin": return
+    if message.from_user.id != ADMIN_ID and get_user(message.from_user.id)["role"] != "admin": return
     set_setting("banner_video_id", message.video.file_id)
     await message.answer("✅ Видео-баннер установлен!", reply_markup=get_main_keyboard(message.from_user.id))
     await state.set_state(Form.main_menu)
@@ -272,7 +273,7 @@ async def admin_save_banner(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data == "admin_subs")
 async def admin_subs_menu(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await callback.message.edit_text("📺 <b>Обязательные подписки</b>\n\n⚠️ <i>Бот должен быть админом в канале!</i>", reply_markup=get_subs_admin_keyboard(), parse_mode="HTML")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
@@ -280,7 +281,7 @@ async def admin_subs_menu(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "admin_add_channel")
 async def admin_add_channel_start(callback: types.CallbackQuery, state: FSMContext):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_add_channel)
         await callback.message.edit_text("➕ Отправьте <b>@username</b> или <b>ID</b> канала:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_subs")).as_markup())
         await callback.answer()
@@ -288,7 +289,7 @@ async def admin_add_channel_start(callback: types.CallbackQuery, state: FSMConte
 
 @dp.message(Form.admin_add_channel)
 async def admin_add_channel_process(message: types.Message, state: FSMContext):
-    if get_user(message.from_user.id)["role"] != "admin": return
+    if message.from_user.id != ADMIN_ID and get_user(message.from_user.id)["role"] != "admin": return
     try:
         chat = await bot.get_chat(message.text.strip())
         bot_member = await bot.get_chat_member(chat.id, bot.id)
@@ -302,7 +303,7 @@ async def admin_add_channel_process(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data.startswith("admin_del_channel:"))
 async def admin_del_channel(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         remove_channel(callback.data.split(":")[1])
         await callback.message.edit_text("✅ Канал удален.", reply_markup=get_subs_admin_keyboard())
         await callback.answer()
@@ -311,7 +312,7 @@ async def admin_del_channel(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "admin_broadcast")
 async def admin_broadcast_start(callback: types.CallbackQuery, state: FSMContext):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_broadcast)
         await callback.message.edit_text("📢 <b>Рассылка</b>\n\nОтправьте сообщение:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
@@ -319,7 +320,7 @@ async def admin_broadcast_start(callback: types.CallbackQuery, state: FSMContext
 
 @dp.message(Form.admin_broadcast)
 async def admin_broadcast_process(message: types.Message, state: FSMContext):
-    if get_user(message.from_user.id)["role"] != "admin": return
+    if message.from_user.id != ADMIN_ID and get_user(message.from_user.id)["role"] != "admin": return
     users = get_all_users(); success, failed = 0, 0
     await message.answer(f"⏳ Рассылка на {len(users)} польз...")
     for u in users:
@@ -334,7 +335,7 @@ async def admin_broadcast_process(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data == "admin_download_db")
 async def admin_download_db(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         if not os.path.exists(DB_FILE): return await callback.answer("❌ Файл не найден!", show_alert=True)
         await callback.message.answer_document(FSInputFile(DB_FILE, filename="bot_data.db"), caption="💾 <b>Резервная копия БД</b>", parse_mode="HTML")
         await callback.answer()
@@ -343,7 +344,7 @@ async def admin_download_db(callback: types.CallbackQuery):
 @dp.callback_query(F.data == "admin_upload_db")
 async def admin_upload_db_prompt(callback: types.CallbackQuery, state: FSMContext):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         await state.set_state(Form.admin_waiting_db)
         await callback.message.edit_text("📤 Отправьте файл <code>bot_data.db</code>:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data="admin_panel")).as_markup())
         await callback.answer()
@@ -351,7 +352,7 @@ async def admin_upload_db_prompt(callback: types.CallbackQuery, state: FSMContex
 
 @dp.message(Form.admin_waiting_db, F.document)
 async def admin_upload_db_process(message: types.Message, state: FSMContext):
-    if get_user(message.from_user.id)["role"] != "admin": return
+    if message.from_user.id != ADMIN_ID and get_user(message.from_user.id)["role"] != "admin": return
     if message.document.file_name != "bot_data.db": return await message.answer("❌ Ожидается <code>bot_data.db</code>", parse_mode="HTML")
     file = await bot.get_file(message.document.file_id)
     await bot.download_file(file.file_path, DB_FILE)
@@ -363,7 +364,7 @@ async def admin_upload_db_process(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data.startswith("admin_users_list:"))
 async def admin_users_list(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         page = int(callback.data.split(":")[1]); users = get_all_users()
         builder = InlineKeyboardBuilder()
         for u in users[(page*10):(page*10)+10]:
@@ -382,7 +383,7 @@ async def admin_users_list(callback: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("admin_user_info:"))
 async def admin_user_info(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         u_id = int(callback.data.split(":")[1]); user = get_user(u_id)
         deals_count = db_exec("SELECT COUNT(*) FROM deals WHERE buyer_id = ? OR seller_id = ?", (u_id, u_id), fetchone=True)[0]
         role_text = "👑 Админ" if user["role"] == "admin" else "🛡 Модер" if user["role"] == "moder" else "👤 Юзер"
@@ -404,21 +405,21 @@ async def admin_user_info(callback: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("admin_set_role:"))
 async def admin_set_role(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         _, u_id, role = callback.data.split(":"); update_user_role(int(u_id), role); await admin_user_info(callback)
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
 @dp.callback_query(F.data.startswith("admin_block:"))
 async def admin_block(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         _, u_id, block_status = callback.data.split(":"); update_user_block(int(u_id), int(block_status)); await admin_user_info(callback)
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
 
 @dp.callback_query(F.data.startswith("admin_edit_balance:"))
 async def admin_edit_balance_start(callback: types.CallbackQuery, state: FSMContext):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         u_id = int(callback.data.split(":")[1]); await state.update_data(adm_user_id=u_id); await state.set_state(Form.admin_enter_amount)
         await callback.message.edit_text(f"💸 <b>Изменение баланса</b> (ID: {u_id})\n\nВведите сумму:", parse_mode="HTML", reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text="⬅️ Отмена", callback_data=f"admin_user_info:{u_id}")).as_markup())
         await callback.answer()
@@ -430,7 +431,7 @@ async def admin_edit_balance_start(callback: types.CallbackQuery, state: FSMCont
 async def moder_topup_start(callback: types.CallbackQuery, state: FSMContext):
     try:
         user = get_user(callback.from_user.id)
-        if user["role"] not in ["moder", "admin"]: return await callback.answer("❌ Нет прав.", show_alert=True)
+        if user["role"] not in ["moder", "admin"] and callback.from_user.id != ADMIN_ID: return await callback.answer("❌ Нет прав.", show_alert=True)
         await state.update_data(adm_user_id=callback.from_user.id); await state.set_state(Form.admin_enter_amount)
         await callback.message.edit_text("🛡 <b>Начисление себе</b>\n\nВведите сумму:", parse_mode="HTML")
         await callback.answer()
@@ -526,7 +527,7 @@ async def withdraw_amount(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data.startswith("wd_approve:"))
 async def admin_approve_withdraw(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         _, u_id, amount = callback.data.split(":"); await bot.send_message(int(u_id), f"✅ <b>Вывод одобрен!</b>\n\nСумма {float(amount):.2f} ₽ выплачена."); await callback.message.edit_text(f"✅ Выплата {float(amount):.2f} ₽ подтверждена.")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
@@ -534,7 +535,7 @@ async def admin_approve_withdraw(callback: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("wd_reject:"))
 async def admin_reject_withdraw(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         _, u_id, amount = callback.data.split(":"); u_id, amount = int(u_id), float(amount); update_balance(u_id, amount); await bot.send_message(u_id, f"❌ <b>Вывод отклонен!</b>\n\nСумма {amount:.2f} ₽ возвращена."); await callback.message.edit_text(f"❌ Заявка пользователя {u_id} отклонена.")
         await callback.answer()
     except Exception as e: await callback.answer(f"Ошибка: {e}", show_alert=True)
@@ -634,7 +635,7 @@ async def seller_confirm_nft(callback: types.CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data.startswith("admin_complete:"))
 async def admin_complete_deal(callback: types.CallbackQuery):
     try:
-        if get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
+        if callback.from_user.id != ADMIN_ID and get_user(callback.from_user.id)["role"] != "admin": return await callback.answer("Нет прав", show_alert=True)
         deal_code = callback.data.split(":")[1]; deal = get_deal(deal_code)
         if not deal: return
         payout = deal["price"] * 0.97; update_balance(deal["seller_id"], payout); delete_deal(deal_code)
