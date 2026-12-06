@@ -1,141 +1,4 @@
-from datetime import datetime
-import random, string, asyncio, os, sqlite3, logging
-import aiohttp
-from aiohttp import web
-from aiogram import Bot, Dispatcher, types, F
-from aiogram.filters import Command
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, FSInputFile, InputMediaVideo
-from aiogram.utils.keyboard import InlineKeyboardBuilder
-from aiogram.exceptions import TelegramBadRequest
-
-logging.basicConfig(level=logging.INFO)
-BOT_TOKEN = os.getenv("BOT_TOKEN") 
-ADMIN_ID = 8850701296
-SELF_URL = "https://fanpay-bot-h13n.onrender.com"
-DB_FILE = "bot_data.db"
-SUPPORT_LINK = "https://t.me/funpayrepleyer"
-NFT_GIFT_ACCOUNT = "funpayrepleyer"
-
-if not BOT_TOKEN: raise ValueError("BOT_TOKEN не задан!")
-
-# ================= БАЗА ДАННЫХ =================
-def init_db():
-    conn = sqlite3.connect(DB_FILE, timeout=20)
-    c = conn.cursor()
-    c.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, username TEXT, balance REAL DEFAULT 0.0, role TEXT DEFAULT 'user', is_blocked INTEGER DEFAULT 0, reg_date TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS deals (deal_code TEXT PRIMARY KEY, buyer_id INTEGER, seller_id INTEGER, nft_link TEXT, description TEXT, price REAL, status TEXT, created_at TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)")
-    c.execute("CREATE TABLE IF NOT EXISTS mandatory_channels (channel_id TEXT PRIMARY KEY, channel_link TEXT, title TEXT)")
-    conn.commit(); conn.close()
-init_db()
-
-def db_exec(q, p=(), f_one=False, f_all=False):
-    conn = sqlite3.connect(DB_FILE, timeout=20)
-    c = conn.cursor()
-    try:
-        c.execute(q, p)
-        r = c.fetchone() if f_one else c.fetchall() if f_all else None
-        conn.commit(); return r
-    except Exception as e: logging.error(f"DB Error: {e}"); return None
-    finally: conn.close()
-
-def get_user(u_id):
-    r = db_exec("SELECT user_id, username, balance, role, is_blocked FROM users WHERE user_id = ?", (u_id,), f_one=True)
-    return {"user_id": r[0], "username": r[1], "balance": r[2], "role": r[3], "is_blocked": r[4]} if r else {"user_id": u_id, "username": "", "balance": 0.0, "role": "user", "is_blocked": 0}
-
-def create_user(u_id, uname):
-    db_exec("INSERT OR IGNORE INTO users (user_id, username, reg_date) VALUES (?, ?, ?)", (u_id, uname, datetime.now().isoformat()))
-    if u_id == ADMIN_ID: db_exec("UPDATE users SET role = 'admin' WHERE user_id = ?", (u_id,))
-
-def update_role(u_id, role): db_exec("UPDATE users SET role = ? WHERE user_id = ?", (role, u_id))
-def block_user(u_id, b): db_exec("UPDATE users SET is_blocked = ? WHERE user_id = ?", (b, u_id))
-def update_bal(u_id, amt):
-    db_exec("INSERT OR IGNORE INTO users (user_id) VALUES (?)", (u_id,))
-    db_exec("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amt, u_id))
-def get_users(): return db_exec("SELECT user_id, username, balance, role, is_blocked FROM users", f_all=True) or []
-def get_set(k):
-    r = db_exec("SELECT value FROM settings WHERE key = ?", (k,), f_one=True)
-    return r[0] if r else None
-def set_set(k, v): db_exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
-def get_chs(): return db_exec("SELECT channel_id, channel_link, title FROM mandatory_channels", f_all=True) or []
-def add_ch(cid, link, title): db_exec("INSERT OR REPLACE INTO mandatory_channels (channel_id, channel_link, title) VALUES (?, ?, ?)", (cid, link, title))
-def del_ch(cid): db_exec("DELETE FROM mandatory_channels WHERE channel_id = ?", (cid,))
-def save_deal(code, d):
-    db_exec("INSERT OR REPLACE INTO deals (deal_code, buyer_id, seller_id, nft_link, description, price, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (code, d["buyer_id"], d.get("seller_id"), d["nft_link"], d["description"], d["price"], d["status"], d["created_at"]))
-def get_deal(code):
-    r = db_exec("SELECT * FROM deals WHERE deal_code = ?", (code,), f_one=True)
-    return {"buyer_id": r[1], "seller_id": r[2], "nft_link": r[3], "description": r[4], "price": r[5], "status": r[6], "created_at": r[7]} if r else None
-def del_deal(code): db_exec("DELETE FROM deals WHERE deal_code = ?", (code,))
-
-# ================= БОТ =================
-bot = Bot(token=BOT_TOKEN)
-dp = Dispatcher()
-
-class Form(StatesGroup):
-    main = State(); check_subs = State(); cr_link = State(); cr_desc = State(); cr_price = State(); ent_code = State()
-    topup = State(); wd_cur = State(); wd_wal = State(); wd_bank = State(); wd_phone = State(); wd_stars = State(); wd_amt = State()
-    adm_amt = State(); adm_ch = State(); adm_bc = State(); adm_banner = State(); adm_db = State()
-
-async def safe_edit(msg, text, markup=None, parse="HTML"):
-    banner = get_set("banner_video_id")
-    if banner:
-        try:
-            await msg.edit_media(media=InputMediaVideo(media=banner, caption=text, parse_mode=parse), reply_markup=markup)
-            return
-        except TelegramBadRequest as e:
-            if "message is not modified" in str(e): return
-            try: await msg.delete()
-            except: pass
-            await msg.answer_video(video=banner, caption=text, reply_markup=markup, parse_mode=parse)
-            return
-    try: await msg.edit_text(text, reply_markup=markup, parse_mode=parse)
-    except TelegramBadRequest:
-        try: await msg.delete()
-        except: pass
-        await msg.answer(text, reply_markup=markup, parse_mode=parse)
-
-def get_main_kb(u_id):
-    u = get_user(u_id)
-    b = InlineKeyboardBuilder()
-    b.row(InlineKeyboardButton(text="🔒 Создать сделку", callback_data="create_deal"))
-    b.row(InlineKeyboardButton(text=f"💰 Мой баланс: {u['balance']:.2f} ₽", callback_data="my_balance"))
-    b.row(InlineKeyboardButton(text="🏧 Вывести средства", callback_data="withdraw_menu"))
-    b.row(InlineKeyboardButton(text="💼 Мои сделки", callback_data="my_deals"), InlineKeyboardButton(text="💎 Рефералы", callback_data="referrals"))
-    b.row(InlineKeyboardButton(text="ℹ️ Подробнее", callback_data="details"), InlineKeyboardButton(text="📩 Реквизиты", callback_data="requisites"))
-    b.row(InlineKeyboardButton(text="👋 Поддержка", url=SUPPORT_LINK), InlineKeyboardButton(text="🌍 Язык", callback_data="lang"))
-    if u["role"] == "admin" or u_id == ADMIN_ID: b.row(InlineKeyboardButton(text="👑 Админ-панель", callback_data="admin_panel"))
-    elif u["role"] == "moder": b.row(InlineKeyboardButton(text="🛡 Модер: Начислить", callback_data="moder_topup"))
-    return b.as_markup()
-
-def get_adm_kb():
-    b = InlineKeyboardBuilder()
-    b.row(InlineKeyboardButton(text="👥 Пользователи", callback_data="admin_users_list:0"))
-    b.row(InlineKeyboardButton(text="📢 Рассылка", callback_data="admin_broadcast"))
-    b.row(InlineKeyboardButton(text="📺 Подписки", callback_data="admin_subs"))
-    b.row(InlineKeyboardButton(text="🖼 Видео-баннер", callback_data="admin_set_banner"))
-    b.row(InlineKeyboardButton(text="💾 Скачать БД", callback_data="admin_download_db"), InlineKeyboardButton(text="📤 Загрузить БД", callback_data="admin_upload_db"))
-    b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu"))
-    return b.as_markup()
-
-def get_subs_kb():
-    b = InlineKeyboardBuilder()
-    b.row(InlineKeyboardButton(text="➕ Добавить канал", callback_data="admin_add_channel"))
-    for ch in get_chs(): b.row(InlineKeyboardButton(text=f"❌ Удалить {ch[2]}", callback_data=f"admin_del_channel:{ch[0]}"))
-    b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_panel"))
-    return b.as_markup()
-
-async def check_subs(u_id):
-    chs = get_chs()
-    if not chs: return True
-    for cid, _, _ in chs:
-        try:
-            m = await bot.get_chat_member(chat_id=cid, user_id=u_id)
-            if m.status in ["left", "kicked"]: return False
-        except: continue
-    return True
-
+# ================= СТАРТ =================
 @dp.message(Command("restart"))
 async def cmd_restart(message: types.Message):
     if message.from_user.id == ADMIN_ID: await message.answer("🔄 Перезапуск..."); os._exit(0)
@@ -190,7 +53,7 @@ async def show_bal(cb: types.CallbackQuery):
 async def show_topup(cb: types.CallbackQuery):
     text = "💳 <b>Пополнение баланса</b>\n\nВыберите метод:"
     b = InlineKeyboardBuilder()
-    b.row(InlineKeyboardButton(text="💎 CryptoBot", callback_data="top_crypto"))
+    b.row(InlineKeyboardButton(text="💎 CryptoBot (USDT/GRAM)", callback_data="top_crypto"))
     b.row(InlineKeyboardButton(text="⭐️ Звёзды (+15%)", callback_data="top_stars"))
     b.row(InlineKeyboardButton(text="⬅️ Назад", callback_data="my_balance"))
     await safe_edit(cb.message, text, b.as_markup()); await cb.answer()
@@ -199,7 +62,7 @@ async def show_topup(cb: types.CallbackQuery):
 async def top_crypto(cb: types.CallbackQuery, state: FSMContext):
     await state.set_state(Form.topup)
     await state.update_data(method="crypto")
-    await safe_edit(cb.message, "💎 <b>CryptoBot</b>\n\nВведите сумму в рублях:\n(В тестовом режиме зачислится автоматически)")
+    await safe_edit(cb.message, "💎 <b>CryptoBot</b>\n\nВведите сумму в рублях:\n(Будет создан счет на оплату)")
 
 @dp.callback_query(F.data == "top_stars")
 async def top_stars(cb: types.CallbackQuery, state: FSMContext):
@@ -212,16 +75,38 @@ async def process_topup(m: types.Message, state: FSMContext):
     try: amt = float(m.text.replace(',', '.'))
     except: return await m.answer("❌ Введите число:")
     if amt < 10: return await m.answer("❌ Минимум 10 ₽")
-    
     data = await state.get_data(); method = data.get("method")
-    update_bal(m.from_user.id, amt)
     
-    if method == "stars":
+    if method == "crypto":
+        # Эмуляция счета CryptoBot
+        b = InlineKeyboardBuilder().row(InlineKeyboardButton(text="🌐 Перейти к оплате (CryptoBot)", url="https://t.me/CryptoBot"), InlineKeyboardButton(text="✅ Я оплатил", callback_data=f"check_crypto:{amt}"))
+        await m.answer(f"💎 <b>Счет на {amt:.2f} ₽</b>\n\nОплатите в @CryptoBot и нажмите «Я оплатил» (в тестовом режиме баланс зачислится сразу).", reply_markup=b.as_markup())
+    elif method == "stars":
+        # Реальный счет Stars
         stars = int(amt * 1.15)
-        msg = f"✅ Баланс пополнен на {amt:.2f} ₽ (Списано {stars} ⭐️)."
-    else: msg = f"✅ Баланс пополнен на {amt:.2f} ₽ через CryptoBot!"
-    
-    await m.answer(msg, reply_markup=get_main_kb(m.from_user.id)); await state.set_state(Form.main)
+        await bot.send_invoice(
+            chat_id=m.from_user.id, title="Пополнение баланса", description=f"Пополнение на {amt:.2f} ₽",
+            payload=f"topup_stars_{amt}", provider_token="", currency="XTR",
+            prices=[LabeledPrice(label="XTR", amount=stars)]
+        )
+    await state.set_state(Form.main)
+
+@dp.callback_query(F.data.startswith("check_crypto:"))
+async def check_crypto(cb: types.CallbackQuery):
+    amt = float(cb.data.split(":")[1])
+    update_bal(cb.from_user.id, amt)
+    await safe_edit(cb.message, f"✅ Баланс пополнен на {amt:.2f} ₽ (тест).")
+    await cb.answer("Оплата подтверждена!")
+
+@dp.pre_checkout_query()
+async def pre_checkout(query: PreCheckoutQuery):
+    await query.answer(ok=True)
+
+@dp.message(F.successful_payment)
+async def success_payment(m: types.Message):
+    amt = float(m.successful_payment.invoice_payload.split("_")[2])
+    update_bal(m.from_user.id, amt)
+    await m.answer(f"✅ Баланс пополнен на {amt:.2f} ₽ через Звезды!", reply_markup=get_main_kb(m.from_user.id))
 
 # ================= ВЫВОД =================
 @dp.callback_query(F.data == "withdraw_menu")
